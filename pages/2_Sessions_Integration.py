@@ -19,6 +19,7 @@ from app.db.supabase_client import get_supabase_client
 from app.core.simulation_context import SimulationContext
 from app.core.metadata_loader import MetadataLoader
 from app.core.correction_generator import apply_corrections, clear_id_reference_columns
+from app.core.master_data_config import get_table_label
 from app.core.correction_classifier import (
     build_prerequisites_report, build_prerequisites_excel,
     check_gl_account_prerequisites, extract_gl_account_posting_fields,
@@ -1322,14 +1323,64 @@ def display_merged_analysis(merged: dict, axe_c: dict, cfg: dict, pr: dict = Non
                         # échoué (ou l'inverse). Le bandeau inline persistant
                         # ("✅ Intégration terminée.", juste en dessous)
                         # reste affiché aux reruns suivants.
-                        _success_label = _target_level_info.table_name if _target_level_info else cfg.get("file_name", "ce fichier")
+                        # CORRIGÉ (30/10/2026) — demande Rami : le message
+                        # affichait parfois "La table **PKG-ACHAT**..." (le
+                        # code du package, pas un nom de table) quand
+                        # `_target_level_info` était vide — ce qui arrive
+                        # pour toute table absente de la hiérarchie de
+                        # prérequis (level_config), ex. "23 Fournisseur".
+                        # `_target_level_info.table_name` ne couvrait donc
+                        # qu'un sous-ensemble des tables. Résolution élargie
+                        # via get_table_label (couvre DATA_TABLES +
+                        # REFERENCE_TABLES, avec repli sur le nom de fichier
+                        # puis "Table {id}") — ne tombe sur le libellé
+                        # générique "fichier" que si aucun table_id du tout
+                        # n'est disponible (cas normalement impossible ici).
+                        _tbl_id_for_label = cfg.get("table_id")
+                        if _target_level_info is not None:
+                            _success_label = _target_level_info.table_name
+                            _success_noun = "table"
+                        elif _tbl_id_for_label is not None:
+                            _success_label = get_table_label(str(_tbl_id_for_label), cfg.get("file_name", ""))
+                            _success_noun = "table"
+                        else:
+                            _success_label = cfg.get("file_name", "ce fichier")
+                            _success_noun = "fichier"
+
+                        # AJOUTÉ (30/10/2026) — demande Rami, cahier des
+                        # charges du manager : "Notifications après chaque
+                        # action [...] un pop-up informatif doit s'afficher
+                        # afin de lui confirmer le résultat de l'opération OU
+                        # de lui signaler les éventuelles étapes restantes."
+                        # Les deux volets sont donc réunis dans UNE seule
+                        # fenêtre action-déclenchée (pas de mécanisme séparé
+                        # à l'affichage — hors périmètre du besoin écrit, et
+                        # qui se redéclencherait à chaque rerun Streamlit).
+                        # `roadmap` (paramètre déjà disponible ici) est le
+                        # même roadmap du fichier en cours que celui affiché
+                        # à l'Étape 3 — on reprend ses entrées non "validated"
+                        # pour lister les prérequis encore manquants.
+                        try:
+                            _tbl_id_int_for_filter = int(_tbl_id_for_label) if _tbl_id_for_label is not None else None
+                        except (TypeError, ValueError):
+                            _tbl_id_int_for_filter = None
+                        _remaining_roadmap = [
+                            e for e in (roadmap or [])
+                            if e.status != "validated"
+                            and e.level_info.table_id != _tbl_id_int_for_filter
+                        ] if roadmap else []
 
                         @st.dialog("Intégration réussie")
                         def _dialog_integration_success():
                             st.success(
-                                f"✅ La table **{_success_label}** a été intégrée avec succès dans Business Central. "
+                                f"✅ La {_success_noun} **{_success_label}** a été intégrée avec succès dans Business Central. "
                                 f"Session marquée « Terminée »."
                             )
+                            if _remaining_roadmap:
+                                _rem_labels = ", ".join(
+                                    f"**{e.level_info.table_name}**" for e in _remaining_roadmap
+                                )
+                                st.info(f"ℹ️ Étape(s) restante(s) pour ce fichier : {_rem_labels}.")
                             if st.button("Fermer", type="primary", use_container_width=True, key=f"close_success_dialog_{sn}"):
                                 st.rerun()
 
