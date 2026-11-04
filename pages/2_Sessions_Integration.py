@@ -1545,17 +1545,37 @@ def _quick_save_session(cfg: dict, status: str = "Nouvelle") -> None:
 st.markdown(f"# 📁 Sessions Intégration — {active_client_name}")
 st.markdown("---")
 
-# RÉVISÉ (23/08/2026) — remis "Nouvelle session" en premier : le mettre en
-# 2e position (pour ouvrir par défaut sur "Mes sessions") cassait la
-# navigation pendant le remplissage d'une session — st.tabs() retombe sur
-# le PREMIER onglet à chaque st.rerun() (déclenché à chaque changement
-# d'étape), donc l'utilisateur se retrouvait éjecté vers "Mes sessions" à
-# chaque clic "Suivant". La stabilité pendant la création (usage bien plus
-# fréquent) prime sur l'onglet par défaut au tout premier chargement de
-# la page.
-tab_main, tab_ses = st.tabs(["➕ Nouvelle session", "📋 Mes sessions"])
+# REMPLACÉ (04/11/2026) — demande Rami : le bouton "▶️ Reprendre" (dans
+# "Mes sessions") mettait bien session_state.step = 3, mais st.tabs() ne
+# permet PAS de changer l'onglet actif depuis le code — l'hypothèse
+# inverse ("retombe sur le PREMIER onglet à chaque rerun", qui justifiait
+# l'ordre des onglets ci-dessous jusqu'ici) ne tient plus avec la version
+# de Streamlit en place : l'onglet sélectionné est conservé côté client
+# à travers les reruns. Résultat vécu : clic sur Reprendre, rien ne
+# s'affiche tant qu'on n'a pas recliqué manuellement sur "Nouvelle
+# session". Remplacé par une navigation 100% pilotée par session_state
+# (_active_view) : le code peut donc forcer la vue à afficher, ce que
+# st.tabs() ne permettait pas. Le bouton Reprendre (plus bas) force
+# désormais _active_view="new" avant son st.rerun() — plus besoin de
+# reclic manuel.
+st.session_state.setdefault("_active_view", "new")
+_nav_new, _nav_ses = st.columns(2)
+with _nav_new:
+    if st.button(
+        "➕ Nouvelle session", use_container_width=True, key="_nav_btn_new",
+        type="primary" if st.session_state._active_view == "new" else "secondary",
+    ):
+        st.session_state._active_view = "new"
+        st.rerun()
+with _nav_ses:
+    if st.button(
+        "📋 Mes sessions", use_container_width=True, key="_nav_btn_ses",
+        type="primary" if st.session_state._active_view == "sessions" else "secondary",
+    ):
+        st.session_state._active_view = "sessions"
+        st.rerun()
 
-with tab_main:
+if st.session_state._active_view == "new":
     for key, default in [
         ("step", 1), ("config", {}), ("parse_result", None), ("validation", None),
         ("merged_result", None), ("axe_c_result", None), ("saved_session_id", None),
@@ -2914,7 +2934,7 @@ with tab_main:
 # ════════════════════════════════════════════════════════════════════════════
 # TAB 2 — MES SESSIONS
 # ════════════════════════════════════════════════════════════════════════════
-with tab_ses:
+elif st.session_state._active_view == "sessions":
     st.markdown("### 📋 Mes sessions de contrôle")
     for key, default in [("edit_session_id", None), ("confirm_delete_ses", None)]:
         if key not in st.session_state:
@@ -3263,23 +3283,42 @@ with tab_ses:
                             if _n and _n not in _contrib_names:
                                 _contrib_names.append(_n)
                         _others_n = len([n for n in _contrib_names if n != _created_by])
+                        # RÉVISÉ (04/11/2026) — demande Rami : la ligne
+                        # affichait le nom de fichier brut (ex. "CORRIGE_Par
+                        # défaut24_08_2026_0_46_44 (1) (1).xlsx" — un nom
+                        # auto-généré illisible, sans valeur pour l'utilisateur
+                        # qui ne regarde que la carte). Retiré : le fichier
+                        # reste accessible via l'expander "🗂️ Fichiers"
+                        # juste en dessous, pas besoin de le répéter ici.
+                        # Dates/badges/personnes regroupés en 2 lignes
+                        # distinctes (contexte temporel vs qui est impliqué)
+                        # plutôt qu'une seule ligne dense à parcourir.
+                        _date_bits = [f"🕐 {crd}"]
+                        if upd != crd:
+                            _date_bits.append(f"✏️ {upd}")
+                        if gen_fn:
+                            _date_bits.append("📦 corrigé")
+                        if prereq_list:
+                            _date_bits.append(f"🟣 {len(prereq_list)} prérequis")
+
+                        _people_bits = []
+                        # AJOUTÉ (27/08/2026) — demande Rami : traçabilité,
+                        # qui a créé cette session, visible directement
+                        # dans la liste (utile si quelqu'un d'autre la
+                        # reprend). Absent pour les sessions créées avant
+                        # ce champ — n'affiche rien plutôt qu'un "N/A".
+                        if _created_by:
+                            _people_bits.append(f"👤 {_created_by}")
+                        if _others_n:
+                            _people_bits.append(f"👥 +{_others_n} intervenant(s)")
+
                         st.markdown(
                             f'<p class="session-name" style="margin-bottom:.2rem">{s.get("name", "")}</p>'
                             f'<p class="session-meta">Client : <b>{s.get("profile_code", "")}</b> · '
                             f'<span style="color:{sc};font-weight:500">{si} {status}</span></p>'
                             f'<p class="session-meta">{an_s}</p>'
-                            f'<p class="session-meta">{"📄 " + fn + " · " if fn else ""}🕐 {crd}'
-                            f'{"  ·  ✏️ " + upd if upd != crd else ""}'
-                            f'{"  ·  📦 corrigé" if gen_fn else ""}'
-                            f'{"  ·  🟣 " + str(len(prereq_list)) + " prérequis" if prereq_list else ""}'
-                            # AJOUTÉ (27/08/2026) — demande Rami : traçabilité,
-                            # qui a créé cette session, visible directement
-                            # dans la liste (utile si quelqu'un d'autre la
-                            # reprend). Absent pour les sessions créées avant
-                            # ce champ — n'affiche rien plutôt qu'un "N/A".
-                            f'{"  ·  👤 " + _created_by if _created_by else ""}'
-                            f'{"  ·  👥 +" + str(_others_n) + " intervenant(s)" if _others_n else ""}'
-                            f'</p>',
+                            f'<p class="session-meta">{"  ·  ".join(_date_bits)}</p>'
+                            + (f'<p class="session-meta">{"  ·  ".join(_people_bits)}</p>' if _people_bits else ''),
                             unsafe_allow_html=True
                         )
                         # Dernier message laissé pour le prochain intervenant
@@ -3343,12 +3382,16 @@ with tab_ses:
                                         # les clés de session_state d'une session en cours)
                                         # l'effacerait aussitôt.
                                         st.session_state["resumed_session_id"] = sid
-                                        # Streamlit ne permet pas de changer l'onglet
-                                        # actif par le code — bannière persistée pour
-                                        # guider l'utilisateur vers l'autre onglet.
+                                        # RÉVISÉ (04/11/2026) — demande Rami : "Reprendre"
+                                        # doit rouvrir directement l'Étape 3, sans qu'il
+                                        # faille recliquer manuellement sur l'onglet
+                                        # "Nouvelle session". Possible maintenant que la
+                                        # navigation est pilotée par _active_view (plus de
+                                        # st.tabs(), qui ne pouvait pas être changé depuis
+                                        # le code — voir plus haut dans ce fichier).
+                                        st.session_state["_active_view"] = "new"
                                         st.session_state["_resume_banner"] = (
-                                            f"▶️ Session « {s.get('name', '')} » rechargée — "
-                                            f"ouvre l'onglet **➕ Nouvelle session** pour continuer."
+                                            f"▶️ Session « {s.get('name', '')} » rechargée."
                                         )
                                         st.rerun()
                         with te:
