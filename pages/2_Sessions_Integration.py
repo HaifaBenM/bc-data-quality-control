@@ -2051,6 +2051,14 @@ if st.session_state._active_view == "new":
         # gate, puis de réutiliser ce résultat au clic sur "Lancer l'analyse"
         # plutôt que de le recalculer.
         _levels_ok = True
+        # AJOUTÉ (01/12/2026) — défauts sûrs : repris au clic sur "Lancer
+        # l'analyse qualité" (pop-up de blocage) même sur un chemin où
+        # level_config/roadmap n'ont pas pu être construits (ex. level_config
+        # vide/non chargée, cf. commentaire plus bas) — jamais de NameError,
+        # et un roadmap absent ne bloque jamais l'analyse (comportement
+        # inchangé dans ce cas).
+        _roadmap   = []
+        _n_pending = 0
         _early_axeb_key = f"early_axeab_{cfg.get('pkg_code', '')}_{cfg.get('company_id', '')}_{cfg.get('file_name', '')}"
         if val["is_valid"]:
             if "level_config" not in st.session_state:
@@ -2517,29 +2525,15 @@ if st.session_state._active_view == "new":
                             # Message neutre pour tout le monde désormais.
                             st.warning("⚠️ Affichage des prérequis momentanément indisponible. Réessaie dans un instant.")
 
-                    # AJOUTÉ (07/08/2026) : export consolidé de TOUS les niveaux en
-                    # un seul fichier — jusqu'ici chaque niveau n'était téléchargeable
-                    # qu'individuellement via l'icône native du st.dataframe, obligeant
-                    # à recopier/exporter niveau par niveau pour construire un
-                    # comparatif complet contre les erreurs BC réelles.
-                    _all_sub_anomalies = []
-                    for _e in _roadmap:
-                        _e_sub = getattr(_e, "sub_anomalies", None)
-                        if _e_sub:
-                            for _a in _e_sub:
-                                _row = dict(_a)
-                                _row["Niveau"] = _e.level_info.table_name
-                                _all_sub_anomalies.append(_row)
-                    if _all_sub_anomalies and is_consultant():
-                        # RÉVISÉ (23/08/2026) — simplification écran client (demande
-                        # Bilel) : export brut réservé au consultant.
-                        st.download_button(
-                            "⬇️ Toutes les anomalies (tous niveaux)",
-                            data=build_prerequisites_excel(_all_sub_anomalies),
-                            file_name="anomalies_tous_niveaux.xlsx",
-                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            key="dl_all_sub_anomalies",
-                        )
+                    # RETIRÉ (01/12/2026) — demande Rami : ce bouton d'export
+                    # consolidé (AJOUTÉ 07/08/2026) faisait doublon avec le
+                    # téléchargement désormais proposé dans la pop-up de
+                    # blocage "Intégration requise" (voir plus bas, au clic
+                    # sur "🚀 Lancer l'analyse qualité →"). Le téléchargement
+                    # depuis "Mes sessions" (régénéré depuis
+                    # prerequisites_report stocké) reste inchangé — c'est un
+                    # usage différent (relecture d'une session déjà
+                    # sauvegardée), pas une duplication de celui-ci.
 
                     # RÉVISÉ (20/08/2026) — changement de philosophie validé avec Rami :
                     # "prêt pour la correction" ne dépend plus de "tous les niveaux
@@ -2640,10 +2634,55 @@ if st.session_state._active_view == "new":
             if val["is_valid"]:
                 if st.button(
                     "🚀 Lancer l'analyse qualité →", type="primary", use_container_width=True,
-                    disabled=not _levels_ok,
                 ):
-                    _advance_to_step4()
-                    st.rerun()
+                    # AJOUTÉ (01/12/2026) — demande client (retours démo du
+                    # 11/11/2026, point 3) : bloquer l'analyse du FICHIER tant
+                    # que les tables prérequises qu'il contient (détectées par
+                    # anomalie Axe B réelle — même moteur que le roadmap,
+                    # volontairement PAS une traversée statique de
+                    # level_config, pour ne pas réintroduire le bruit abandonné
+                    # le 22-23/07/2026) ne sont pas confirmées, via une pop-up
+                    # bloquante au lieu du bandeau d'info passif ci-dessus
+                    # (jusqu'ici non-bloquant depuis la décision du 20/08/2026 —
+                    # décision annulée pour ce cas précis, à la demande du
+                    # client). Le roadmap lui-même reste inchangé : la pop-up
+                    # ne fait que lire son état au moment du clic, elle ne le
+                    # duplique pas.
+                    if _n_pending:
+                        _pending_names = [
+                            e.level_info.table_name for e in _roadmap if e.status != "validated"
+                        ]
+                        _pending_rows = []
+                        for _e in _roadmap:
+                            if _e.status != "validated":
+                                for _a in (getattr(_e, "sub_anomalies", None) or []):
+                                    _row = dict(_a)
+                                    _row["Niveau"] = _e.level_info.table_name
+                                    _pending_rows.append(_row)
+
+                        @st.dialog("Intégration requise")
+                        def _dialog_prereq_blocking_step3():
+                            st.warning(
+                                "Ce fichier dépend de données qui ne sont pas encore "
+                                "intégrées dans Business Central."
+                            )
+                            st.markdown("Il reste à intégrer :")
+                            for _name in _pending_names:
+                                st.markdown(f"- **{_name}**")
+                            if _pending_rows:
+                                st.download_button(
+                                    "📥 Télécharger le log des prérequis",
+                                    data=build_prerequisites_excel(_pending_rows),
+                                    file_name="prerequis_manquants.xlsx",
+                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    use_container_width=True,
+                                    key=f"dl_pending_prereq_{_roadmap_key}",
+                                )
+
+                        _dialog_prereq_blocking_step3()
+                    else:
+                        _advance_to_step4()
+                        st.rerun()
             else:
                 st.error("❌ Corrigez les erreurs structurelles.")
 
