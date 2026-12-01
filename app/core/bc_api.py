@@ -407,8 +407,34 @@ def get_packages_qc(
     url = f"{_qc_base(tenant_id, environment, company_id)}/packages"
     if visible_only:
         url += "?$filter=qcVisibleClient eq true"
-    resp = requests.get(url, headers=_headers(token), timeout=30)
-    resp.raise_for_status()
+    try:
+        resp = requests.get(url, headers=_headers(token), timeout=30)
+        resp.raise_for_status()
+    except requests.HTTPError as e:
+        # CORRIGÉ (01/12/2026) — demande Rami : "extension non déployée"
+        # affiché à tort dans 1_Packages.py pour N'IMPORTE QUELLE erreur sur
+        # cet appel. Cause : avant ce fix, aucune exception n'était
+        # construite ici — le message brut de requests ("404 Client Error:
+        # Not Found for url: https://.../api/talan/qctools/v1.0/...")
+        # contient TOUJOURS "talan/qctools" (c'est l'URL elle-même), donc le
+        # test de 1_Packages.py (`"talan/qctools" in err`) se déclenchait
+        # aussi sur un 401/403/500 réel, pas seulement un vrai 404. Même
+        # pattern déjà corrigé ailleurs (test_bc_connection, bc_connector.py)
+        # : erreur avalée/mal interprétée au lieu d'être exposée telle
+        # quelle. Distinction par code HTTP réel, comme
+        # get_config_packages_for_company juste au-dessus.
+        status = e.response.status_code
+        if status == 404:
+            raise Exception(
+                "Extension Talan QC Tools introuvable (404) sur cet "
+                "environnement — vérifiez qu'elle y est bien installée ET "
+                "publiée."
+            )
+        if status == 401:
+            raise Exception("Non autorisé (401) — vérifiez le consentement/les permissions BC.")
+        if status == 403:
+            raise Exception("Accès refusé (403) — droits insuffisants sur cette société/cet environnement.")
+        raise Exception(f"Erreur API Talan QC Tools ({status}) : {e.response.text[:300]}")
     return resp.json().get("value", [])
 
 

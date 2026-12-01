@@ -88,11 +88,14 @@ with st.spinner("Chargement des packages..."):
             pkg["qcVisibleClient"] = vis_map.get(pkg.get("code", ""), False)
         displayed = [p for p in all_pkgs if p.get("qcVisibleClient", False)]
     except Exception as e:
-        err = str(e)
-        if "talan/qctools" in err or "404" in err:
-            st.error("L'extension **Talan QC Tools** n'est pas déployée sur cet environnement.")
-        else:
-            st.error(f"Erreur chargement packages : {e}")
+        # CORRIGÉ (01/12/2026) — demande Rami : le test `"talan/qctools" in
+        # err` affichait "extension non déployée" pour N'IMPORTE QUELLE
+        # erreur de l'appel (l'URL contient toujours ce texte), y compris de
+        # vrais 401/403/500 sur un environnement où l'extension EST
+        # installée (cas constaté sur AGRODJO/CRONUS FR). bc_api.py
+        # distingue maintenant les codes HTTP réels et construit un message
+        # déjà précis — affiché tel quel, plus de déduction par texte ici.
+        st.error(f"Erreur chargement packages : {e}")
         st.stop()
 
 if not displayed:
