@@ -2740,6 +2740,136 @@ if st.session_state._active_view == "new":
 
         st.markdown("---")
 
+        # ── Modification directe du fichier (demande client 17/11/2026,
+        # points 1+2 : supprimer une ligne / modifier le fichier Excel dans
+        # l'outil). AJOUTÉ (01/12/2026).
+        #
+        # Suppression "douce" retenue (vide les cellules de la ligne au lieu
+        # de la retirer physiquement) : apply_corrections() édite le XML en
+        # texte brut, cellule par cellule, pour préserver xmlMaps.xml/
+        # connections.xml (contrainte historique du projet — voir
+        # correction_generator.py) ; une suppression physique obligerait à
+        # renuméroter les row-spans XML suivants et risquerait de
+        # désynchroniser ce mapping, même classe de bug que celui déjà
+        # rencontré sur le test Emplacement. Une ligne vidée est de toute
+        # façon ignorée par BC à l'import, donc le résultat visé par le
+        # client est atteint sans ce risque.
+        #
+        # La grille n'est construite/affichée qu'au clic sur le bouton
+        # ci-dessous (flag en session_state), pas en permanence — demande
+        # explicite de Rami pour ne pas alourdir l'affichage par défaut.
+        # Réutilise apply_corrections() tel quel (déjà générique : liste de
+        # {sheet, excel_row, column_name, new_value}), aucune fonction de
+        # suppression dédiée n'est nécessaire.
+        _edit_grid_key = f"_edit_grid_open_{cfg.get('pkg_code', '')}_{cfg.get('company_id', '')}_{cfg.get('file_name', '')}"
+        if st.button("📝 Modifier le fichier", use_container_width=True, key=f"btn_toggle_{_edit_grid_key}"):
+            st.session_state[_edit_grid_key] = not st.session_state.get(_edit_grid_key, False)
+
+        if st.session_state.get(_edit_grid_key):
+            _edit_bytes = st.session_state.get("working_file_bytes") or st.session_state.get("original_file_bytes")
+            _edit_sheet_names = [
+                s for s in (pr.get("data_tables", []) + pr.get("ref_tables", []))
+                if s in pr.get("sheets", {})
+            ]
+            if not _edit_bytes or not _edit_sheet_names:
+                st.info("ℹ️ Aucune donnée éditable trouvée dans ce fichier.")
+            else:
+                _edit_sheet = st.selectbox(
+                    "Onglet à modifier", _edit_sheet_names, key=f"edit_sheet_sel_{_edit_grid_key}",
+                )
+                _edit_df_src = pr["sheets"][_edit_sheet]
+                _edit_df = _edit_df_src.copy()
+                # Index du DataFrame (non réinitialisé par file_parser.py,
+                # cf. docstring : lignes de données à partir de la ligne
+                # Excel 4) — même convention que "Ligne" + 4 déjà utilisée
+                # pour Axe A/B ailleurs dans l'outil.
+                _edit_df.insert(0, "Ligne", _edit_df.index + 4)
+                _edit_df.insert(1, "🗑️ Supprimer", False)
+
+                _edited_df = st.data_editor(
+                    _edit_df,
+                    use_container_width=True,
+                    hide_index=True,
+                    num_rows="fixed",
+                    height=min(500, 80 + len(_edit_df) * 35),
+                    disabled=["Ligne"],
+                    column_config={
+                        "🗑️ Supprimer": st.column_config.CheckboxColumn(
+                            help="Vide toutes les valeurs de cette ligne — elle sera ignorée par BC à l'import",
+                        ),
+                    },
+                    key=f"edit_grid_{_edit_grid_key}_{_edit_sheet}",
+                )
+
+                if st.button(
+                    "✅ Appliquer les modifications et réanalyser",
+                    use_container_width=True, key=f"apply_edit_grid_{_edit_grid_key}_{_edit_sheet}",
+                ):
+                    _corrections_edit = []
+                    for _idx in _edit_df_src.index:
+                        _excel_row = int(_idx) + 4
+                        _orig_row  = _edit_df_src.loc[_idx]
+                        _new_row   = _edited_df.loc[_idx]
+                        _is_deleted = bool(_new_row["🗑️ Supprimer"])
+                        for _col in _edit_df_src.columns:
+                            _orig_val = "" if pd.isna(_orig_row[_col]) else str(_orig_row[_col])
+                            if _is_deleted:
+                                if _orig_val != "":
+                                    _corrections_edit.append({
+                                        "sheet": _edit_sheet, "excel_row": _excel_row,
+                                        "column_name": str(_col), "new_value": "",
+                                    })
+                                continue
+                            _new_val = "" if pd.isna(_new_row[_col]) else str(_new_row[_col])
+                            if _new_val != _orig_val:
+                                _corrections_edit.append({
+                                    "sheet": _edit_sheet, "excel_row": _excel_row,
+                                    "column_name": str(_col), "new_value": _new_val,
+                                })
+
+                    if not _corrections_edit:
+                        st.info("ℹ️ Aucune modification détectée.")
+                    else:
+                        try:
+                            with st.spinner("Application des modifications..."):
+                                _new_working_bytes_edit, _apply_diag_edit = apply_corrections(
+                                    _edit_bytes, _corrections_edit, return_diagnostics=True,
+                                )
+                            import io as _io_edit
+                            _wrapper_edit = _io_edit.BytesIO(_new_working_bytes_edit)
+                            _wrapper_edit.name = cfg.get("file_name", "fichier.xlsx")
+                            with st.spinner("Nouvelle analyse en cours..."):
+                                _new_pr_edit = parse_uploaded_file(_wrapper_edit)
+                            if not _new_pr_edit.get("success"):
+                                st.error(
+                                    "❌ Le fichier n'est plus lisible après modification — "
+                                    + "; ".join(_new_pr_edit.get("errors", []))
+                                )
+                            else:
+                                _new_merged_edit, _new_axe_c_edit, _new_axe_a_edit = run_quality_analysis(
+                                    _new_pr_edit, cfg, early_cache=None, include_ai=False,
+                                )
+                                st.session_state["working_file_bytes"] = _new_working_bytes_edit
+                                st.session_state.parse_result  = _new_pr_edit
+                                st.session_state.merged_result = _new_merged_edit
+                                st.session_state.axe_c_result  = _new_axe_c_edit
+                                _all_edit  = _new_merged_edit.get("all_anomalies", [])
+                                _real_edit = [a for a in _all_edit if a.get("Ligne", 0) > 0]
+                                st.session_state.config["total"] = len(_real_edit)
+                                st.session_state.config["major"] = sum(1 for a in _real_edit if a.get("Sévérité") == "Majeure")
+                                st.session_state.config["minor"] = sum(1 for a in _real_edit if a.get("Sévérité") == "Mineure")
+                                st.session_state.config["lines"] = _new_axe_a_edit.get("lines_analyzed", 0)
+                                st.session_state[_edit_grid_key] = False
+                                st.success(
+                                    f"✅ {_apply_diag_edit['applied']} modification(s) appliquée(s) — "
+                                    "fichier réanalysé."
+                                )
+                                st.rerun()
+                        except Exception as _edit_exc:
+                            st.error(f"❌ Échec de l'application des modifications : {_edit_exc}")
+
+        st.markdown("---")
+
         # RÉVISÉ (27/08/2026, 7e passe) — demande Rami : "Type de session"
         # déplacé sur sa propre ligne, en menu déroulant compact (au lieu
         # d'un radio horizontal qui prenait de la place dans la rangée de
