@@ -663,10 +663,19 @@ def display_merged_analysis(merged: dict, axe_c: dict, cfg: dict, pr: dict = Non
     # (flag en session_state), pas en permanence. Réutilise apply_corrections()
     # tel quel (déjà générique), aucune fonction de suppression dédiée.
     _edit_grid_key = f"_edit_grid_open_{sn}"
-    _erow1, _erow_spacer = st.columns([1, 5])
+    # RÉVISÉ (02/12/2026) — demande Rami (ergonomie) : le bouton "Appliquer
+    # les modifs" est rapproché ici, à côté de "Modifier le fichier" (il
+    # était regroupé plus bas avec "Générer le fichier corrigé", trop loin
+    # visuellement de la grille qu'il valide). st.empty() car son état
+    # dépend de _edited_grid_df, qui n'existe qu'après avoir affiché la
+    # grille plus bas dans le script — le placeholder réserve sa place
+    # ici, rempli une fois la grille construite, sans changer l'ordre
+    # d'exécution Streamlit.
+    _erow1, _erow2, _erow_spacer = st.columns([1, 1, 4])
     with _erow1:
         if st.button("📝 Modifier le fichier", key=f"btn_toggle_edit_{sn}"):
             st.session_state[_edit_grid_key] = not st.session_state.get(_edit_grid_key, False)
+    _apply_edit_slot = _erow2.empty()
 
     _edited_grid_df = None
     _edit_df_src    = None
@@ -694,6 +703,11 @@ def display_merged_analysis(merged: dict, axe_c: dict, cfg: dict, pr: dict = Non
                 },
                 key=f"edit_grid_{sn}",
             )
+
+    apply_edit_clicked = (
+        _apply_edit_slot.button("✅ Appliquer les modifs", key=f"apply_edit_{sn}", use_container_width=True)
+        if _edited_grid_df is not None else False
+    )
 
     anomalies = by_sheet.get(sn, [])
     real_anomalies = [a for a in anomalies if a.get("Ligne", 0) > 0]
@@ -1056,15 +1070,9 @@ def display_merged_analysis(merged: dict, axe_c: dict, cfg: dict, pr: dict = Non
     cgen1, cgen2, cgen3 = st.columns([1, 1, 2])
     with cgen1:
         gen_clicked = st.button("0️⃣ Générer le fichier corrigé", type="primary", use_container_width=True, key=f"gen_{sn}")
-    with cgen2:
-        # AJOUTÉ (01/12/2026) — bouton d'application de la grille de
-        # modification/suppression (voir plus haut), regroupé ici avec
-        # "Générer le fichier corrigé" plutôt que dans une section séparée —
-        # demande Rami (ergonomie). N'apparaît que si la grille est ouverte.
-        apply_edit_clicked = (
-            st.button("✅ Appliquer les modifs", use_container_width=True, key=f"apply_edit_{sn}")
-            if _edited_grid_df is not None else False
-        )
+    # RÉVISÉ (02/12/2026) — "Appliquer les modifs" déplacé à côté de
+    # "Modifier le fichier" plus haut (ergonomie) ; apply_edit_clicked y est
+    # déjà calculé, rien à refaire ici.
 
     if apply_edit_clicked:
         _edit_bytes = st.session_state.get("working_file_bytes") or st.session_state.get("original_file_bytes")
