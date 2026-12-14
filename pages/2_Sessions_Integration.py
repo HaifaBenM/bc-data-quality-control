@@ -36,6 +36,7 @@ from app.core.bc_api import (
     diagnose_standard_api_account, run_bc_import_check, apply_configuration_package,
     create_configuration_package,
 )
+from app.core.bc_api import auth_kwargs_from_profile
 from app.db.sessions_db import (
     save_session, update_session, delete_session,
     get_all_sessions, SESSION_STATUSES, STATUS_COLORS, STATUS_ICONS,
@@ -213,7 +214,7 @@ def _load_companies_ses(client_code: str) -> tuple[list, str, str]:
         env = (p.get("bc_environment") or "").strip()
         if not all([tid, cid, cs, env]):
             return [], "", ""
-        tok       = get_access_token(tid, cid, cs)
+        tok       = get_access_token(tid, cid, cs, **auth_kwargs_from_profile(p))
         companies = get_companies(tid, env, tok)
         return companies, "", ""
     except Exception as e:
@@ -232,7 +233,7 @@ def _load_pkgs_ses(client_code: str, company_id: str, only_visible: bool) -> lis
         env = (p.get("bc_environment") or "").strip()
         if not all([tid, cid, cs, env, company_id]):
             return []
-        tok = get_access_token(tid, cid, cs)
+        tok = get_access_token(tid, cid, cs, **auth_kwargs_from_profile(p))
         return get_packages_qc(tid, env, company_id, tok, visible_only=only_visible)
     except Exception:
         return []
@@ -263,7 +264,7 @@ def _try_live_gl_account(client_code: str, company_id: str) -> dict:
         env = (p.get("bc_environment") or "").strip()
         if not all([tid, cid, cs, env, company_id]):
             return {}
-        tok  = get_access_token(tid, cid, cs)
+        tok  = get_access_token(tid, cid, cs, **auth_kwargs_from_profile(p))
         live = get_gl_account_fields_live(tid, env, company_id, tok)
         return live or {}
     except Exception:
@@ -1267,7 +1268,7 @@ def display_merged_analysis(merged: dict, axe_c: dict, cfg: dict, pr: dict = Non
                     if not all([_tid, _cid, _cs, _env, cfg.get("company_id")]):
                         st.session_state[_integ_key] = {"stage": "idle", "error": "Credentials BC incomplets pour ce profil."}
                     else:
-                        _tok = get_access_token(_tid, _cid, _cs)
+                        _tok = get_access_token(_tid, _cid, _cs, **auth_kwargs_from_profile(_p))
                         # RÉVISÉ (27/08/2026) — bug réel signalé par Rami :
                         # créait TOUJOURS un nouveau package vide dans BC,
                         # même quand la session partait déjà d'un package
@@ -2004,7 +2005,7 @@ if st.session_state._active_view == "new":
                             if not all([_tid_auto, _cid_auto, _cs_auto, _env_auto, cfg.get("company_id")]):
                                 st.error("❌ Credentials BC incomplets pour ce profil — impossible de créer le package automatiquement.")
                                 st.stop()
-                            _tok_auto = get_access_token(_tid_auto, _cid_auto, _cs_auto)
+                            _tok_auto = get_access_token(_tid_auto, _cid_auto, _cs_auto, **auth_kwargs_from_profile(_p_auto))
                             # RÉVISÉ (01/09/2026) — bug réel découvert :
                             # ImportExcel (côté AL) cible le package d'après
                             # le code EMBARQUÉ en A1 de chaque onglet du
@@ -2481,7 +2482,7 @@ if st.session_state._active_view == "new":
                                     if not all([_tid, _cid, _cs, _env, cfg.get("company_id"), _original_bytes_e3]):
                                         st.session_state[_bc_check_key] = {"success": False, "error": "Credentials BC ou fichier original manquants."}
                                     else:
-                                        _tok = get_access_token(_tid, _cid, _cs)
+                                        _tok = get_access_token(_tid, _cid, _cs, **auth_kwargs_from_profile(_p))
                                         # RÉVISÉ (27/08/2026) — même fix que
                                         # l'intégration BC de l'Étape 4 : réutilise
                                         # le package existant de la session si

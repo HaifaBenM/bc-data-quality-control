@@ -25,16 +25,42 @@ from urllib.parse import quote
 # afficher une seule roadmap. Le token BC est valide ~1h (voir
 # "expires_in" de la réponse) ; on le réutilise avec une marge de sécurité
 # de 60s avant expiration plutôt que de le renouveler à chaque appel.
-_TOKEN_CACHE: dict[tuple[str, str], tuple[str, float]] = {}
+_TOKEN_CACHE: dict[tuple, tuple[str, float]] = {}
 
 
-def get_access_token(tenant_id: str, client_id: str, client_secret: str) -> str:
+def get_access_token(
+    tenant_id:     str,
+    client_id:     str,
+    client_secret: str,
+    auth_mode:     str = "client_credentials",
+    username:      str | None = None,
+    password:      str | None = None,
+) -> str:
     """
     Obtient un Bearer token OAuth2 Azure AD pour l'API BC — réutilisé depuis
     le cache mémoire tant qu'il n'est pas expiré (voir _TOKEN_CACHE
     ci-dessus). Raises requests.HTTPError si l'auth échoue.
+
+    AJOUTÉ (11/12/2026) — demande Rami : certains environnements (nouveau
+    client TALAN_DEV testé via Postman) ont encore le 403 BC "the current
+    permissions prevented the action" sur les pages API custom tant que
+    l'admin n'a pas assigné le permission set à l'utilisateur applicatif
+    (voir PermissionSet.TalanQCTools.al, repo bc-QC-Tool). En attendant,
+    authentifier avec un VRAI utilisateur BC (qui a déjà les permissions
+    normales) contourne le blocage — d'où ce 2e mode, choisi par profil
+    client (bc_auth_mode), PAS par défaut : les profils existants qui
+    fonctionnent déjà en Client Credentials ne doivent rien changer.
+
+    auth_mode :
+      - "client_credentials" (défaut, inchangé) — Client ID + Secret, sans
+        utilisateur. C'est le mode normal pour une application.
+      - "password_credentials" (ROPC) — username/password d'un utilisateur
+        BC réel, en plus du Client ID/Secret de l'App Registration. Ne
+        fonctionne pas si le MFA est actif sur ce compte, et casse si son
+        mot de passe change — à n'utiliser qu'en attendant la correction
+        définitive (permission set assigné à l'utilisateur applicatif).
     """
-    cache_key = (tenant_id, client_id)
+    cache_key = (tenant_id, client_id, auth_mode, username or "")
     cached = _TOKEN_CACHE.get(cache_key)
     if cached is not None:
         token, expires_at = cached
@@ -42,22 +68,51 @@ def get_access_token(tenant_id: str, client_id: str, client_secret: str) -> str:
             return token
 
     url = f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
-    resp = requests.post(
-        url,
-        data={
+
+    if auth_mode == "password_credentials":
+        if not username or not password:
+            raise Exception(
+                "Mode Password Credentials sélectionné mais username/password "
+                "manquants dans le profil client."
+            )
+        data = {
+            "grant_type":    "password",
+            "client_id":     client_id,
+            "client_secret": client_secret,
+            "username":      username,
+            "password":      password,
+            "scope":         "https://api.businesscentral.dynamics.com/.default",
+        }
+    else:
+        data = {
             "grant_type":    "client_credentials",
             "client_id":     client_id,
             "client_secret": client_secret,
             "scope":         "https://api.businesscentral.dynamics.com/.default",
-        },
-        timeout=15,
-    )
+        }
+
+    resp = requests.post(url, data=data, timeout=15)
     resp.raise_for_status()
     payload = resp.json()
     token = payload["access_token"]
     expires_in = int(payload.get("expires_in", 3600))
     _TOKEN_CACHE[cache_key] = (token, time.time() + expires_in - 60)
     return token
+
+
+def auth_kwargs_from_profile(profile: dict) -> dict:
+    """
+    AJOUTÉ (11/12/2026) — lit bc_auth_mode/bc_username/bc_password sur un
+    profil client et renvoie les kwargs prêts pour get_access_token(...).
+    Un profil sans ces 3 colonnes (pas encore ajoutées en base, ou jamais
+    renseignées) retombe silencieusement sur "client_credentials" —
+    comportement actuel inchangé.
+    """
+    return {
+        "auth_mode": (profile.get("bc_auth_mode") or "client_credentials").strip(),
+        "username":  (profile.get("bc_username") or "").strip() or None,
+        "password":  (profile.get("bc_password") or "").strip() or None,
+    }
 
 
 def _base_url(tenant_id: str, environment: str) -> str:

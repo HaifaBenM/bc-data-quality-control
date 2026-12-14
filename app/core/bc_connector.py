@@ -8,11 +8,16 @@ import requests
 def get_bc_token(
     tenant_id:     str,
     client_id:     str,
-    client_secret: str
+    client_secret: str,
+    auth_mode:     str = "client_credentials",
+    username:      str = "",
+    password:      str = "",
 ) -> tuple[bool, str]:
     """
     Obtient un token OAuth pour l'API BC du client.
-    Utilise les 3 credentials du profil client.
+    Utilise les 3 credentials du profil client (ou 5, en mode
+    password_credentials — voir bc_api.get_access_token pour le contexte
+    complet de ce 2e mode, ajouté le 11/12/2026).
     Retourne (True, access_token) ou (False, message_erreur).
     """
     if not tenant_id or not tenant_id.strip():
@@ -26,12 +31,27 @@ def get_bc_token(
         f"https://login.microsoftonline.com/"
         f"{tenant_id.strip()}/oauth2/v2.0/token"
     )
-    payload = {
-        "client_id":     client_id.strip(),
-        "client_secret": client_secret.strip(),
-        "grant_type":    "client_credentials",
-        "scope":         "https://api.businesscentral.dynamics.com/.default",
-    }
+
+    if auth_mode == "password_credentials":
+        if not username or not username.strip():
+            return False, "Username manquant (mode Password Credentials)."
+        if not password or not password.strip():
+            return False, "Password manquant (mode Password Credentials)."
+        payload = {
+            "client_id":     client_id.strip(),
+            "client_secret": client_secret.strip(),
+            "username":      username.strip(),
+            "password":      password,
+            "grant_type":    "password",
+            "scope":         "https://api.businesscentral.dynamics.com/.default",
+        }
+    else:
+        payload = {
+            "client_id":     client_id.strip(),
+            "client_secret": client_secret.strip(),
+            "grant_type":    "client_credentials",
+            "scope":         "https://api.businesscentral.dynamics.com/.default",
+        }
 
     try:
         resp = requests.post(token_url, data=payload, timeout=15)
@@ -60,11 +80,15 @@ def test_bc_connection(
     tenant_id:     str,
     client_id:     str,
     client_secret: str,
-    environment:   str = ""
+    environment:   str = "",
+    auth_mode:     str = "client_credentials",
+    username:      str = "",
+    password:      str = "",
 ) -> tuple[bool, str]:
     """
     Teste la connexion complete a un environnement BC.
-    Utilise les 3 credentials du profil client.
+    Utilise les 3 credentials du profil client (ou 5, en mode
+    password_credentials).
 
     Etape 1 : Obtenir un token OAuth
     Etape 2 : Appeler l'API BC pour lister les societes
@@ -72,7 +96,7 @@ def test_bc_connection(
     Retourne (True, message_succes) ou (False, message_erreur).
     """
     # Etape 1 - Token OAuth
-    ok, result = get_bc_token(tenant_id, client_id, client_secret)
+    ok, result = get_bc_token(tenant_id, client_id, client_secret, auth_mode, username, password)
     if not ok:
         return False, result
 
@@ -130,10 +154,13 @@ def get_bc_companies(
     tenant_id:     str,
     client_id:     str,
     client_secret: str,
-    environment:   str = ""
+    environment:   str = "",
+    auth_mode:     str = "client_credentials",
+    username:      str = "",
+    password:      str = "",
 ) -> list:
     """Retourne la liste des societes BC du client."""
-    ok, result = get_bc_token(tenant_id, client_id, client_secret)
+    ok, result = get_bc_token(tenant_id, client_id, client_secret, auth_mode, username, password)
     if not ok:
         return []
 

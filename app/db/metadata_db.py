@@ -490,7 +490,7 @@ def _fetch_via_al_extension(
     """Fetch via endpoint générique AL tableValues. Retourne (values, error_msg)."""
     try:
         from app.db.profiles_db import get_profile_by_code
-        from app.core.bc_api import get_access_token, get_table_values
+        from app.core.bc_api import get_access_token, get_table_values, auth_kwargs_from_profile
 
         p = get_profile_by_code(profile_code)
         if not p:
@@ -503,7 +503,7 @@ def _fetch_via_al_extension(
         if not all([tid, cid, cs, env, company_id]):
             return set(), "credentials incomplets"
 
-        token  = get_access_token(tid, cid, cs)
+        token  = get_access_token(tid, cid, cs, **auth_kwargs_from_profile(p))
         result = get_table_values(tid, env, company_id, table_id, field_no, token)
         return result, None
     except Exception as e:
@@ -523,7 +523,7 @@ def _fetch_codes_from_bc_api(
     technique réel d'un résultat vide légitime.
     """
     from app.db.profiles_db import get_profile_by_code
-    from app.core.bc_api import get_access_token
+    from app.core.bc_api import get_access_token, auth_kwargs_from_profile
     import requests as _req
 
     p = get_profile_by_code(profile_code)
@@ -537,7 +537,7 @@ def _fetch_codes_from_bc_api(
     if not all([tid, cid, cs, env, company_id]):
         raise ValueError("credentials incomplets")
 
-    token          = get_access_token(tid, cid, cs)
+    token          = get_access_token(tid, cid, cs, **auth_kwargs_from_profile(p))
     entity, code_f = entity_info
     url = (
         f"https://api.businesscentral.dynamics.com/v2.0/{tid}/{env}"
@@ -680,7 +680,7 @@ def get_table_caption_cached(
 
     try:
         from app.db.profiles_db import get_profile_by_code
-        from app.core.bc_api import get_access_token, get_table_caption
+        from app.core.bc_api import get_access_token, get_table_caption, auth_kwargs_from_profile
 
         profile = get_profile_by_code(profile_code)
         tenant_id     = (profile.get("bc_tenant_id") or "").strip()
@@ -690,7 +690,7 @@ def get_table_caption_cached(
         if not (tenant_id and client_id and client_secret and environment and company_id):
             return None
 
-        token = get_access_token(tenant_id, client_id, client_secret)
+        token = get_access_token(tenant_id, client_id, client_secret, **auth_kwargs_from_profile(profile))
         caption = get_table_caption(tenant_id, environment, company_id, int(table_id), token)
         if not caption:
             return None

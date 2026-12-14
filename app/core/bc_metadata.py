@@ -53,6 +53,9 @@ def read_bc_metadata(
     client_id:     str,
     client_secret: str,
     environment:   str = "",
+    auth_mode:     str = "client_credentials",
+    username:      str = "",
+    password:      str = "",
 ) -> dict:
     result = {
         "success":     False,
@@ -62,7 +65,7 @@ def read_bc_metadata(
         "nb_fields":   0,
     }
 
-    ok, token_or_err = get_bc_token(tenant_id, client_id, client_secret)
+    ok, token_or_err = get_bc_token(tenant_id, client_id, client_secret, auth_mode, username, password)
     if not ok:
         result["error"] = token_or_err
         return result
@@ -148,10 +151,13 @@ def read_reference_data(
     environment:   str,
     company_id:    str,
     entity_path:   str,
+    auth_mode:     str = "client_credentials",
+    username:      str = "",
+    password:      str = "",
 ) -> dict:
     result = {"success": False, "data": [], "count": 0, "error": ""}
 
-    ok, token_or_err = get_bc_token(tenant_id, client_id, client_secret)
+    ok, token_or_err = get_bc_token(tenant_id, client_id, client_secret, auth_mode, username, password)
     if not ok:
         result["error"] = token_or_err
         return result
@@ -190,12 +196,16 @@ def load_all_reference_data(
     client_secret: str,
     environment:   str,
     company_id:    str,
+    auth_mode:     str = "client_credentials",
+    username:      str = "",
+    password:      str = "",
 ) -> dict:
     results = {}
     for entity_path, label in REFERENCE_ENTITIES.items():
         res = read_reference_data(
             tenant_id, client_id, client_secret,
             environment, company_id, entity_path,
+            auth_mode, username, password,
         )
         if res["success"] and res["count"] > 0:
             results[entity_path] = {

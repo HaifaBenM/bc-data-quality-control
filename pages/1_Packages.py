@@ -34,12 +34,15 @@ if not all([tenant_id, client_id_bc, client_secret, environment]):
     st.error("Credentials BC incomplets dans le profil.")
     st.stop()
 
+from app.core.bc_api import auth_kwargs_from_profile as _auth_kwargs
+
 @st.cache_data(ttl=3300, show_spinner=False)
-def _token(tid, cid, cs):
-    return get_access_token(tid, cid, cs)
+def _token(tid, cid, cs, auth_mode, username, password):
+    return get_access_token(tid, cid, cs, auth_mode=auth_mode, username=username, password=password)
 
 try:
-    token = _token(tenant_id, client_id_bc, client_secret)
+    _ak = _auth_kwargs(profile)
+    token = _token(tenant_id, client_id_bc, client_secret, _ak["auth_mode"], _ak["username"], _ak["password"])
 except Exception as e:
     st.error(f"Authentification BC échouée : {e}")
     st.stop()

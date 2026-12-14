@@ -49,12 +49,13 @@ tab1, tab2, tab3 = st.tabs(["👥 Mes profils", "➕ Nouveau profil", "👤 Util
 # ════════════════════════════════════════════════════════════════════════════
 # FONCTION METADATA
 # ════════════════════════════════════════════════════════════════════════════
-def charger_metadata(code, tenant_id, client_id, client_secret, environment, company_id):
+def charger_metadata(code, tenant_id, client_id, client_secret, environment, company_id,
+                      auth_mode="client_credentials", username="", password=""):
     progress = st.progress(0, text="Lecture de la metadata BC...")
     total = 0
 
     progress.progress(10, text="Lecture des définitions de champs...")
-    meta = read_bc_metadata(tenant_id, client_id, client_secret, environment)
+    meta = read_bc_metadata(tenant_id, client_id, client_secret, environment, auth_mode, username, password)
     if meta["success"]:
         entities = meta["entities"]
         for i, (name, data) in enumerate(entities.items()):
@@ -68,7 +69,8 @@ def charger_metadata(code, tenant_id, client_id, client_secret, environment, com
 
     progress.progress(55, text="Chargement tables de référence...")
     ref_data = load_all_reference_data(
-        tenant_id, client_id, client_secret, environment, company_id
+        tenant_id, client_id, client_secret, environment, company_id,
+        auth_mode, username, password
     )
     for i, (path, info) in enumerate(ref_data.items()):
         pct = 55 + int((i / max(len(ref_data), 1)) * 40)
@@ -196,6 +198,41 @@ with tab1:
                             key=f"e_secret_{code}"
                         )
 
+                    # AJOUTÉ (11/12/2026) — demande Rami : mode d'authentification
+                    # choisi par profil, pas par défaut. Les profils déjà en
+                    # Client Credentials (ex. AGRODJO) ne changent pas — ce
+                    # mode reste la valeur par défaut tant qu'on ne choisit pas
+                    # explicitement l'autre. Password Credentials (ROPC) sert
+                    # de contournement temporaire sur les environnements où le
+                    # permission set de l'app n'a pas encore été assigné (voir
+                    # Page 50395 Talan QC Packages API, 403 constaté 02/12/2026).
+                    _auth_modes      = {"Client Credentials (application)": "client_credentials", "Password Credentials (utilisateur BC)": "password_credentials"}
+                    _auth_modes_rev  = {v: k for k, v in _auth_modes.items()}
+                    _cur_auth_mode   = profile.get("bc_auth_mode") or "client_credentials"
+                    e_auth_mode_label = st.selectbox(
+                        "Mode d'authentification",
+                        list(_auth_modes.keys()),
+                        index=list(_auth_modes.values()).index(_cur_auth_mode) if _cur_auth_mode in _auth_modes.values() else 0,
+                        key=f"e_authmode_{code}",
+                        help="Password Credentials contourne temporairement un 403 BC en attendant l'assignation du permission set à l'utilisateur applicatif."
+                    )
+                    e_auth_mode = _auth_modes[e_auth_mode_label]
+                    e_username, e_password = "", ""
+                    if e_auth_mode == "password_credentials":
+                        bcu1, bcu2 = st.columns(2)
+                        with bcu1:
+                            e_username = st.text_input(
+                                "Username BC", value=profile.get("bc_username",""),
+                                placeholder="utilisateur@tenant.onmicrosoft.com",
+                                key=f"e_username_{code}"
+                            )
+                        with bcu2:
+                            e_password = st.text_input(
+                                "Password BC", value=profile.get("bc_password",""),
+                                type="password", key=f"e_password_{code}",
+                                help="Compte utilisateur réel — ne fonctionne pas si le MFA est actif dessus."
+                            )
+
                     col_test, col_result = st.columns([2, 5])
                     with col_test:
                         if st.button("🔌 Tester la connexion", key=f"test_{code}", use_container_width=True):
@@ -207,6 +244,11 @@ with tab1:
                                 ]
                                 if not str(v or "").strip()
                             ]
+                            if e_auth_mode == "password_credentials":
+                                missing += [
+                                    f for f, v in [("Username", e_username), ("Password", e_password)]
+                                    if not str(v or "").strip()
+                                ]
                             if missing:
                                 st.session_state.bc_test_result[code] = (False, f"Manquants : {', '.join(missing)}")
                                 st.session_state.companies_list[code]  = []
@@ -214,13 +256,15 @@ with tab1:
                                 with st.spinner("Test..."):
                                     ok_t, msg_t = test_bc_connection(
                                         str(e_tenant).strip(), str(e_client_id).strip(),
-                                        str(e_secret).strip(), str(e_env or "").strip()
+                                        str(e_secret).strip(), str(e_env or "").strip(),
+                                        e_auth_mode, str(e_username).strip(), str(e_password)
                                     )
                                 st.session_state.bc_test_result[code] = (ok_t, msg_t)
                                 if ok_t:
                                     st.session_state.companies_list[code] = get_bc_companies(
                                         str(e_tenant).strip(), str(e_client_id).strip(),
-                                        str(e_secret).strip(), str(e_env or "").strip()
+                                        str(e_secret).strip(), str(e_env or "").strip(),
+                                        e_auth_mode, str(e_username).strip(), str(e_password)
                                     )
                             st.rerun()
                     with col_result:
@@ -263,6 +307,9 @@ with tab1:
                                 "bc_tenant_id":     str(e_tenant or "").strip() or None,
                                 "bc_client_id":     str(e_client_id or "").strip() or None,
                                 "bc_client_secret": str(e_secret or "").strip() or None,
+                                "bc_auth_mode":     e_auth_mode,
+                                "bc_username":      str(e_username or "").strip() or None,
+                                "bc_password":      str(e_password or "") or None,
                                 "bc_company_id":    sel_company_id or None,
                                 "bc_company_name":  sel_company_name or None,
                                 "notes":            str(e_notes or "").strip(),
@@ -297,7 +344,8 @@ with tab1:
                                 code,
                                 str(e_tenant).strip(), str(e_client_id).strip(),
                                 str(e_secret).strip(), str(e_env or "").strip(),
-                                sel_company_id
+                                sel_company_id,
+                                e_auth_mode, str(e_username).strip(), str(e_password)
                             )
 
                     # Statut cache — cloisonné par company_id
@@ -360,6 +408,21 @@ with tab2:
     with nb3:
         new_secret = st.text_input("Client Secret", placeholder="Valeur", type="password", key="new_secret")
 
+    _new_auth_modes = {"Client Credentials (application)": "client_credentials", "Password Credentials (utilisateur BC)": "password_credentials"}
+    new_auth_mode_label = st.selectbox(
+        "Mode d'authentification", list(_new_auth_modes.keys()), key="new_authmode",
+        help="Password Credentials contourne temporairement un 403 BC en attendant l'assignation du permission set à l'utilisateur applicatif."
+    )
+    new_auth_mode = _new_auth_modes[new_auth_mode_label]
+    new_username, new_password = "", ""
+    if new_auth_mode == "password_credentials":
+        nbu1, nbu2 = st.columns(2)
+        with nbu1:
+            new_username = st.text_input("Username BC", placeholder="utilisateur@tenant.onmicrosoft.com", key="new_username")
+        with nbu2:
+            new_password = st.text_input("Password BC", type="password", key="new_password",
+                                          help="Compte utilisateur réel — ne fonctionne pas si le MFA est actif dessus.")
+
     ct, cr = st.columns([2, 5])
     with ct:
         if st.button("🔌 Tester", key="test_new", use_container_width=True):
@@ -367,13 +430,19 @@ with tab2:
                 f for f, v in [("Tenant", new_tenant), ("Client ID", new_client_id), ("Secret", new_secret)]
                 if not str(v or "").strip()
             ]
+            if new_auth_mode == "password_credentials":
+                missing += [
+                    f for f, v in [("Username", new_username), ("Password", new_password)]
+                    if not str(v or "").strip()
+                ]
             if missing:
                 st.session_state.bc_test_result["new"] = (False, f"Manquants : {', '.join(missing)}")
             else:
                 with st.spinner("Test..."):
                     ok_t, msg_t = test_bc_connection(
                         str(new_tenant).strip(), str(new_client_id).strip(),
-                        str(new_secret).strip(), str(new_env or "").strip()
+                        str(new_secret).strip(), str(new_env or "").strip(),
+                        new_auth_mode, str(new_username).strip(), str(new_password)
                     )
                 st.session_state.bc_test_result["new"] = (ok_t, msg_t)
             st.rerun()
@@ -402,6 +471,9 @@ with tab2:
                 "bc_tenant_id":     str(new_tenant or "").strip() or None,
                 "bc_client_id":     str(new_client_id or "").strip() or None,
                 "bc_client_secret": str(new_secret or "").strip() or None,
+                "bc_auth_mode":     new_auth_mode,
+                "bc_username":      str(new_username or "").strip() or None,
+                "bc_password":      str(new_password or "") or None,
                 "notes":            str(new_notes or "").strip(),
             })
             if ok:

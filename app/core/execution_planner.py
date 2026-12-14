@@ -409,7 +409,7 @@ def get_execution_plan(
 
     try:
         from app.db.profiles_db import get_profile_by_code
-        from app.core.bc_api import get_access_token
+        from app.core.bc_api import get_access_token, auth_kwargs_from_profile
 
         profile = get_profile_by_code(profile_code)
         if not profile:
@@ -423,7 +423,7 @@ def get_execution_plan(
         if not all([tenant_id, client_id, client_secret, environment]):
             return build_default_plan(package_code)
 
-        token = get_access_token(tenant_id, client_id, client_secret)
+        token = get_access_token(tenant_id, client_id, client_secret, **auth_kwargs_from_profile(profile))
         return build_plan_from_bc(
             tenant_id, environment, company_id, package_code, token
         )
