@@ -32,29 +32,35 @@ def get_bc_token(
         f"{tenant_id.strip()}/oauth2/v2.0/token"
     )
 
+    # AJOUTÉ (14/12/2026) — demande Rami : reproduire exactement la requête
+    # Postman qui, elle, obtient un 200 OK en Password Credentials (capture
+    # "Send as Basic Auth header"). Le Client ID/Secret partent maintenant
+    # dans l'en-tête HTTP Authorization: Basic, pas dans le corps — comme
+    # Postman. Attendu : ça ne change rien au MFA (AADSTS50076), qui dépend
+    # du risque de connexion évalué par Azure AD (localisation/appareil),
+    # pas de la méthode d'authentification du client — mais autant éliminer
+    # cette piste proprement plutôt que de deviner.
+    _auth_header = requests.auth.HTTPBasicAuth(client_id.strip(), client_secret.strip())
+
     if auth_mode == "password_credentials":
         if not username or not username.strip():
             return False, "Username manquant (mode Password Credentials)."
         if not password or not password.strip():
             return False, "Password manquant (mode Password Credentials)."
         payload = {
-            "client_id":     client_id.strip(),
-            "client_secret": client_secret.strip(),
-            "username":      username.strip(),
-            "password":      password,
-            "grant_type":    "password",
-            "scope":         "https://api.businesscentral.dynamics.com/.default",
+            "username":   username.strip(),
+            "password":   password,
+            "grant_type": "password",
+            "scope":      "https://api.businesscentral.dynamics.com/.default",
         }
     else:
         payload = {
-            "client_id":     client_id.strip(),
-            "client_secret": client_secret.strip(),
-            "grant_type":    "client_credentials",
-            "scope":         "https://api.businesscentral.dynamics.com/.default",
+            "grant_type": "client_credentials",
+            "scope":      "https://api.businesscentral.dynamics.com/.default",
         }
 
     try:
-        resp = requests.post(token_url, data=payload, timeout=15)
+        resp = requests.post(token_url, data=payload, auth=_auth_header, timeout=15)
         if resp.status_code == 200:
             token = resp.json().get("access_token", "")
             if token:

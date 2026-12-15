@@ -69,6 +69,12 @@ def get_access_token(
 
     url = f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
 
+    # AJOUTÉ (14/12/2026) — Client ID/Secret envoyés en en-tête HTTP Basic
+    # (comme Postman, "Send as Basic Auth header"), plus dans le corps —
+    # pour éliminer toute différence de requête avant de conclure que le
+    # MFA (AADSTS50076) est purement une question de localisation/appareil.
+    _auth_header = requests.auth.HTTPBasicAuth(client_id, client_secret)
+
     if auth_mode == "password_credentials":
         if not username or not password:
             raise Exception(
@@ -76,22 +82,18 @@ def get_access_token(
                 "manquants dans le profil client."
             )
         data = {
-            "grant_type":    "password",
-            "client_id":     client_id,
-            "client_secret": client_secret,
-            "username":      username,
-            "password":      password,
-            "scope":         "https://api.businesscentral.dynamics.com/.default",
+            "grant_type": "password",
+            "username":   username,
+            "password":   password,
+            "scope":      "https://api.businesscentral.dynamics.com/.default",
         }
     else:
         data = {
-            "grant_type":    "client_credentials",
-            "client_id":     client_id,
-            "client_secret": client_secret,
-            "scope":         "https://api.businesscentral.dynamics.com/.default",
+            "grant_type": "client_credentials",
+            "scope":      "https://api.businesscentral.dynamics.com/.default",
         }
 
-    resp = requests.post(url, data=data, timeout=15)
+    resp = requests.post(url, data=data, auth=_auth_header, timeout=15)
     resp.raise_for_status()
     payload = resp.json()
     token = payload["access_token"]
